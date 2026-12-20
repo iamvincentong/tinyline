@@ -1,0 +1,40 @@
+{
+ "hook_event_name": "Status",
+ "session_id": "00000000-0000-0000-0000-000000000000",
+ "session_name": "example",
+ "transcript_path": "/home/example/.claude/projects/x/y.jsonl",
+ "cwd": "/nonexistent-tinyline-test/.claude",
+ "model": {
+  "id": "claude-opus-5-5",
+  "display_name": "Opus 5.5"
+ },
+ "workspace": {
+  "current_dir": "/nonexistent-tinyline-test/.claude",
+  "project_dir": "/nonexistent-tinyline-test/.claude"
+ },
+ "version": "2.1.400",
+ "output_style": {
+  "name": "default"
+ },
+ "cost": {
+  "total_cost_usd": 0,
+  "total_duration_ms": 1628520000,
+  "total_api_duration_ms": 1000,
+  "total_lines_added": 0,
+  "total_lines_removed": 0
+ },
+ "context_window": {
+  "total_input_tokens": 84000,
+  "total_output_tokens": 1000,
+  "context_window_size": 200000,
+  "used_percentage": 42,
+  "remaining_percentage": 58
+ },
+ "exceeds_200k_tokens": false,
+ "rate_limits": {
+  "seven_day": {
+   "used_percentage": 42,
+   "resets_at": 1
+  }
+ }
+}

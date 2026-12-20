@@ -1,0 +1,98 @@
+#!/bin/sh
+# tinyline: a minimal status line for Claude Code. POSIX sh + jq (+ git, optional).
+# sh never formats or prints input-derived text: the only input-derived output is jq's.
+# It writes nothing (no cache, no temp file, no `git status`). See README.md.
+
+command -v jq >/dev/null 2>&1 || { printf '%s\n' 'tinyline: jq not found'; exit 0; }
+
+in=$(cat) # drops trailing newlines and NUL bytes; harmless for JSON
+
+# jq call 1: the folder path for git, or an empty line. Same source as <folder>
+# (.workspace.current_dir, else .cwd, empty counting as absent); only an absolute
+# path with no control, format or line/paragraph-separator character is passed on.
+prog1='(try fromjson catch null) as $d
+| (if ($d | type) == "object" then $d else {} end) as $o
+| def g($k): if type == "object" then .[$k] else null end;
+  ([($o | g("workspace") | g("current_dir")), ($o | g("cwd"))]
+   | map(strings | select(length > 0)) | .[0] // "")
+| if test("^/") and (test("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]") | not) then . else "" end'
+
+dir=$(printf '%s' "$in" | jq -R -s -r "$prog1" 2>/dev/null)
+
+# git only for a validated path, inside a 1 s watchdog that also covers the
+# directory test (a stuck git or a FIFO for HEAD is killed; rc 2 = no such dir).
+gitb() { ( ( [ -d "$dir" ] || exit 2; exec git -C "$dir" "$@" ) 2>/dev/null & p=$!; ( sleep 1; kill "$p" 2>/dev/null ) >/dev/null 2>&1 & wait "$p" ) 2>/dev/null; }
+
+b=
+if [ -n "$dir" ]; then
+  b=$(gitb symbolic-ref --short -q HEAD)
+  rc=$?
+  if [ "$rc" -eq 1 ]; then # exactly 1 = detached HEAD
+    b=$(gitb rev-parse --short HEAD) || b=
+  elif [ "$rc" -ne 0 ]; then
+    b=
+  fi
+fi
+
+color=1
+[ -n "$NO_COLOR" ] && color=0
+
+# jq call 2: all sanitising, number checks, arithmetic and formatting.
+prog2='(try fromjson catch null) as $d
+| (if ($d | type) == "object" then $d else {} end) as $o
+| ($color == "1") as $c
+| def san: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "") | .[0:40];
+  def num: numbers | select((isnan or isinfinite | not) and . >= 0);
+  def g($k): if type == "object" then .[$k] else null end;
+  def s(f): [f | strings][0];
+  def n(f): [f | num][0];
+  def ss(f): (s(f) // "") | san;
+  def dim: if $c then "\u001b[2m" else "" end;
+  def rst: if $c then "\u001b[0m" else "" end;
+  def col($v): if $c then (if $v >= 90 then "\u001b[31m" elif $v >= 70 then "\u001b[33m" else "\u001b[32m" end) else "" end;
+  def cells($k): [range(0; $k) | "█"] + [range($k; 10) | "░"] | join("");
+  def seg($label; $p):
+    ($p | floor) as $f
+    | ([$f, 999] | min) as $shown
+    | ((($f / 10) | round) | [., 10] | min | [., 0] | max) as $k
+    | dim + $label + rst + " " + col($p) + cells($k) + " " + ($shown | tostring) + "%" + rst;
+  def left($sec):
+    ($sec / 86400 | floor) as $d
+    | (($sec - $d * 86400) / 3600 | floor) as $h
+    | (($sec - $d * 86400 - $h * 3600) / 60 | floor) as $m
+    | if $d >= 1 then "\($d)d \($h)h" elif $h >= 1 then "\($h)h \($m)m" else "\($m)m" end;
+  (now | floor) as $now
+  | def win($key; $label):
+      ($o | g("rate_limits") | g($key)) as $w
+      | n($w | g("used_percentage")) as $p
+      | if $p == null then empty else
+          n($w | g("resets_at")) as $r
+          | (if $r != null and $r > $now and $r <= $now + 34560000 then ($r | floor) - $now else null end) as $t
+          | seg($label; $p) + " " + dim + "("
+            + (if $t == null then $label else left($t) + " / " + $label end) + ")" + rst
+        end;
+  ss($o | g("model") | g("display_name")) as $m1
+  | (if $m1 != "" then $m1 else ss($o | g("model") | g("id")) end | if . == "" then "?" else . end) as $model
+  | ([($o | g("workspace") | g("current_dir")), ($o | g("cwd"))]
+     | map(strings | select(length > 0)) | .[0] // "") as $p
+  | ($p | sub("/+$"; "")) as $t
+  | (if $p == "" then "" elif $t == "" then "/" else ($t | split("/") | last) end | san | if . == "" then "?" else . end) as $folder
+  | ($branch | san) as $br
+  | ("[" + $model + "] " + $folder + (if $br != "" then " git:(" + $br + ")" else "" end)) as $line1
+  | ([ (n($o | g("context_window") | g("used_percentage")) | if . == null then empty else seg("Context"; .) end),
+       win("five_hour"; "5h"),
+       win("seven_day"; "Weekly"),
+       win("spend_limit"; "Spend"),
+       (n($o | g("cost") | g("total_duration_ms")) | if . == null or . > 1e13 then empty else
+          (. / 1000 | floor) as $sec
+          | ($sec / 3600 | floor) as $h
+          | (($sec - $h * 3600) / 60 | floor) as $m
+          | "⏱ " + (if $h >= 1 then "\($h)h \($m)m" else "\($m)m" end)
+        end)
+     ] | join(" | ")) as $line2
+  | $line1, (if $line2 != "" then $line2 else empty end)'
+
+if ! printf '%s' "$in" | jq -R -s -r --arg branch "$b" --arg color "$color" "$prog2"; then
+  printf '%s\n' '[?] ?'
+fi
+exit 0
