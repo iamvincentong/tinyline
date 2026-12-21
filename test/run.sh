@@ -179,6 +179,8 @@ run_all() {
     '150:██████████ 150' '42.9:████░░░░░░ 42' '1e16:██████████ 999' '1e300:██████████ 999'; do
     l2 "bar ${p%%:*}" ",\"context_window\":{\"used_percentage\":${p%%:*}}" "Context ${p#*:}%"
   done
+  l2 "context -0" ',"context_window":{"used_percentage":-0}' 'Context ░░░░░░░░░░ 0%'
+  l2 "weekly -0" ',"rate_limits":{"seven_day":{"used_percentage":-0}}' 'Weekly ░░░░░░░░░░ 0% (Weekly)'
   for v in 'NaN' '1e1000' '-5' '"50"' '{}' '[]' 'true' 'false' '-1e1000'; do
     l2 "context $v" ",\"context_window\":{\"used_percentage\":$v}" ''
     l2 "weekly $v" ",\"rate_limits\":{\"seven_day\":{\"used_percentage\":$v}}" ''
@@ -368,7 +370,7 @@ run_all() {
   sleep 1.2                                 # the watchdog's own sleep ends
 
   # --- writes nothing [B7]: .git/index keeps its mtime; a plain `git status` does change it
-  git init -q "$S/nw" && echo a > "$S/nw/f" && git -C "$S/nw" add f \
+  git -c init.defaultBranch=master init -q "$S/nw" && echo a > "$S/nw/f" && git -C "$S/nw" add f \
     && git -C "$S/nw" -c user.name=t -c user.email=t@example.invalid commit -q -m x
   touch "$S/nw/f"
   sleep 1.1

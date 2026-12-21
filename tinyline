@@ -42,7 +42,7 @@ prog2='(try fromjson catch null) as $d
 | (if ($d | type) == "object" then $d else {} end) as $o
 | ($color == "1") as $c
 | def san: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "") | .[0:40];
-  def num: numbers | select((isnan or isinfinite | not) and . >= 0);
+  def num: numbers | select((isnan or isinfinite | not) and . >= 0) | . + 0;
   def g($k): if type == "object" then .[$k] else null end;
   def s(f): [f | strings][0];
   def n(f): [f | num][0];
