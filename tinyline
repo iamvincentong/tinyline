@@ -49,13 +49,17 @@ prog2='(try fromjson catch null) as $d
   def ss(f): (s(f) // "") | san;
   def dim: if $c then "\u001b[2m" else "" end;
   def rst: if $c then "\u001b[0m" else "" end;
-  def col($v): if $c then (if $v >= 90 then "\u001b[31m" elif $v >= 70 then "\u001b[33m" else "\u001b[32m" end) else "" end;
-  def cells($k): [range(0; $k) | "█"] + [range($k; 10) | "░"] | join("");
+  def col($v): if $c then (if $v >= 90 then "\u001b[31m" elif $v >= 70 then "\u001b[33m" else "\u001b[38;5;117m" end) else "" end;
+  def blocks($k): [range(0; $k) | "█"] | join("");
+  def cells($v; $k):
+    if $c then (if $k > 0 then col($v) + blocks($k) else "" end)
+               + (if $k < 10 then "\u001b[38;5;238m" + blocks(10 - $k) else "" end)
+    else blocks($k) + ([range($k; 10) | "░"] | join("")) end;
   def seg($label; $p):
     ($p | floor) as $f
     | ([$f, 999] | min) as $shown
     | ((($f / 10) | round) | [., 10] | min | [., 0] | max) as $k
-    | dim + $label + rst + " " + col($p) + cells($k) + " " + ($shown | tostring) + "%" + rst;
+    | dim + $label + rst + " " + cells($p; $k) + rst + " " + col($p) + ($shown | tostring) + "%" + rst;
   def left($sec):
     ($sec / 86400 | floor) as $d
     | (($sec - $d * 86400) / 3600 | floor) as $h
@@ -78,7 +82,8 @@ prog2='(try fromjson catch null) as $d
   | ($p | sub("/+$"; "")) as $t
   | (if $p == "" then "" elif $t == "" then "/" else ($t | split("/") | last) end | san | if . == "" then "?" else . end) as $folder
   | ($branch | san) as $br
-  | ("[" + $model + "] " + $folder + (if $br != "" then " git:(" + $br + ")" else "" end)) as $line1
+  | (ss($o | g("effort") | g("level")) | sub("^ +"; "") | sub(" +$"; "")) as $eff
+  | ("[" + $model + (if $eff != "" then " · " + $eff else "" end) + "] " + $folder + (if $br != "" then " git:(" + $br + ")" else "" end)) as $line1
   | ([ (n($o | g("context_window") | g("used_percentage")) | if . == null then empty else seg("Context"; .) end),
        win("five_hour"; "5h"),
        win("seven_day"; "Weekly"),
@@ -87,9 +92,9 @@ prog2='(try fromjson catch null) as $d
           (. / 1000 | floor) as $sec
           | ($sec / 3600 | floor) as $h
           | (($sec - $h * 3600) / 60 | floor) as $m
-          | "⏱ " + (if $h >= 1 then "\($h)h \($m)m" else "\($m)m" end)
+          | dim + "⏱ " + (if $h >= 1 then "\($h)h \($m)m" else "\($m)m" end) + rst
         end)
-     ] | join(" | ")) as $line2
+     ] | join(" " + dim + "|" + rst + " ")) as $line2
   | $line1, (if $line2 != "" then $line2 else empty end)'
 
 if ! printf '%s' "$in" | jq -R -s -r --arg branch "$b" --arg color "$color" "$prog2"; then

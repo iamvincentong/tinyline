@@ -38,6 +38,7 @@ run() {
   rf=$1; shift
   env "$@" "$TLSH" "$TL" < "$rf" > "$T/o" 2> "$T/e"
   rc=$?
+  if endsreset "$T/o"; then pass; else fail "every ESC line must end with ESC[0m [$rf $*]"; fi
 }
 # runj JSON [VAR=value...]
 runj() {
@@ -61,6 +62,10 @@ outclean() {
 escsane() {
   iconv -f UTF-8 -t UTF-8 < "$1" > /dev/null 2>&1 || return 1
   jq -R -s -e 'gsub("\u001b\\[[0-9;]*m"; "") | gsub("\n"; "") | test("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]") | not' < "$1" > /dev/null 2>&1
+}
+# endsreset FILE: every line that holds an ESC ends with ESC [ 0 m (a coloured span is always closed)
+endsreset() {
+  jq -R -s -e 'split("\n") | map(select(test("\u001b"))) | all(endswith("\u001b[0m"))' < "$1" > /dev/null 2>&1
 }
 # badnum: the output holds a null, an exponent, NaN or Infinity
 badnum() { grep -Eq 'null|e\+|NaN|nan|Infinity' "$T/o"; }
@@ -131,6 +136,13 @@ run_all() {
   printf '\033]8;;x\033\\y\n' > "$T/c.esc"
   if escsane "$T/c.esc"; then fail "control: escsane missed OSC 8"; else pass; fi
 
+  printf '\033[2mx\033[0m \033[38;5;117m44%%\033[0m\n' > "$T/c.rst"
+  ok "control: closed spans pass endsreset" endsreset "$T/c.rst"
+  printf '\033[2mx\033[0m \033[38;5;117m44%%\n' > "$T/c.rst"
+  if endsreset "$T/c.rst"; then fail "control: endsreset missed a missing final reset"; else pass; fi
+  printf 'plain\n\033[2mx\033[0m\n' > "$T/c.rst"
+  ok "control: a line with no ESC is skipped by endsreset" endsreset "$T/c.rst"
+
   # --- the owner-shaped fixture, with a runtime reset time
   jq --argjson r "$((NOW + 3 * 86400 + 11 * 3600 + 1800))" '.rate_limits.seven_day.resets_at = $r' "$FX/owner.json" > "$T/owner.json"
   run "$T/owner.json" NO_COLOR=1
@@ -191,14 +203,43 @@ run_all() {
     l2 "duration $v" ",\"cost\":{\"total_duration_ms\":$v}" ''
   done
 
-  # --- colour: on (NO_COLOR empty) with raw-value thresholds; off with NO_COLOR=1
-  for p in '69.9:32:███████░░░ 69' '70:33:███████░░░ 70' '89.9:33:█████████░ 89' '90:31:█████████░ 90'; do
-    runj "$(win ",\"context_window\":{\"used_percentage\":${p%%:*}}")" NO_COLOR=
-    c=${p#*:}; c=${c%%:*}; rest=${p#*:*:}
-    eq "colour $p" "$(line 2)" "$(printf '\033[2mContext\033[0m \033[%sm%s%%\033[0m' "$c" "$rest")"
+  # --- colour on (NO_COLOR empty): the expected bytes follow the spec text (X1-X3), built from its notation:
+  # E = ESC, F = fill code, G = dark grey, D = dim, R = reset
+  E=$(printf '\033'); G="${E}[38;5;238m"; D="${E}[2m"; R="${E}[0m"
+  # cellsof N: N times the block character
+  cellsof() { cc=; ci=0; while [ "$ci" -lt "$1" ]; do cc="${cc}█"; ci=$((ci + 1)); done; printf '%s' "$cc"; }
+  # barof F K: the bar part of X1: fill part only when K > 0, grey part only when K < 10
+  barof() {
+    bo=
+    [ "$2" -gt 0 ] && bo="$1$(cellsof "$2")"
+    [ "$2" -lt 10 ] && bo="$bo$G$(cellsof $((10 - $2)))"
+    printf '%s' "$bo"
+  }
+  # colour boundaries, raw value : fill code : filled cells : shown number
+  for p in '0:38;5;117:0:0' '4:38;5;117:0:4' '5:38;5;117:1:5' '69:38;5;117:7:69' '69.9:38;5;117:7:69' \
+    '70:33:7:70' '89:33:9:89' '89.9:33:9:89' '90:31:9:90' '100:31:10:100' '150:31:10:150'; do
+    pv=${p%%:*}; rest=${p#*:}; fc=${rest%%:*}; rest=${rest#*:}; kk=${rest%%:*}; nn=${rest#*:}
+    F="${E}[${fc}m"
+    runj "$(win ",\"context_window\":{\"used_percentage\":$pv}")" NO_COLOR=
+    eq "colour $pv line 1 (no colour)" "$(line 1)" '[M] proj'
+    eq "colour $pv" "$(line 2)" "${D}Context${R} $(barof "$F" "$kk")${R} ${F}${nn}%${R}"
     cp "$T/o" "$T/o.col"
-    ok "colour $p escsane" escsane "$T/o.col"
+    ok "colour $pv escsane" escsane "$T/o.col"
   done
+  # X3 literal: the exact bytes of the three owner-named lines (Context 0, Context 100 included)
+  F="${E}[38;5;117m"
+  runj "$(win ',"context_window":{"used_percentage":0}')" NO_COLOR=
+  eq "X3 Context 0" "$(line 2)" "${D}Context${R} ${G}██████████${R} ${F}0%${R}"
+  runj "$(win ',"context_window":{"used_percentage":100}')" NO_COLOR=
+  eq "X3 Context 100" "$(line 2)" "${D}Context${R} ${E}[31m██████████${R} ${E}[31m100%${R}"
+  xo=$(printf ',"context_window":{"used_percentage":44},"rate_limits":{"seven_day":{"used_percentage":44,"resets_at":%s}},"cost":{"total_duration_ms":1687740000}' "$((NOW + 2 * 86400 + 18 * 3600 + 1800))")
+  runj "$(win "$xo")" NO_COLOR=
+  eq "X3 owner-shaped line 1" "$(line 1)" '[M] proj'
+  eq "X3 owner-shaped line 2" "$(line 2)" "${D}Context${R} ${F}████${G}██████${R} ${F}44%${R} ${D}|${R} ${D}Weekly${R} ${F}████${G}██████${R} ${F}44%${R} ${D}(2d 18h / Weekly)${R} ${D}|${R} ${D}⏱ 468h 49m${R}"
+  eq "X3 owner-shaped lines" "$(nlines)" 2
+  # a window with no reset time, dim parts, and a 5h window in warning colour
+  runj "$(win ',"rate_limits":{"five_hour":{"used_percentage":75}}')" NO_COLOR=
+  eq "5h 75 no reset" "$(line 2)" "${D}5h${R} $(barof "${E}[33m" 8)${R} ${E}[33m75%${R} ${D}(5h)${R}"
   run "$T/owner.json" NO_COLOR=
   if noesc; then fail "NO_COLOR empty: colour should be on"; else pass; fi
   run "$T/owner.json" NO_COLOR=1
@@ -235,6 +276,71 @@ run_all() {
   eq "folder root" "$(line 1)" '[?] /'
   runj '{"cwd":"/nonexistent-tl/viacwd"}' NO_COLOR=1
   eq "folder from cwd" "$(line 1)" '[?] viacwd'
+
+  # --- effort [E1, X4]: .effort.level inside the model brackets, sanitised, spaces trimmed
+  # l1 NAME EXTRA WANT: line 1 equals WANT and it is the only line
+  l1() {
+    runj "$(win "$2")" NO_COLOR=1
+    eq "$1 rc" "$rc" 0
+    eq "$1" "$(line 1)" "$3"
+    eq "$1 one line" "$(nlines)" 1
+  }
+  # eff NAME JSONSTRING WANT: the effort level is the JSON string, written with JSON escapes
+  eff() { l1 "effort $1" ",\"effort\":{\"level\":\"$2\"}" "$3"; }
+  for lv in low medium high xhigh max ultra; do eff "$lv" "$lv" "[M · $lv] proj"; done
+  l1 "effort absent" '' '[M] proj'
+  for v in '""' '5' '{}' 'null' '[]' '["high"]' 'true' '-1' '1.5'; do
+    l1 "effort level $v" ",\"effort\":{\"level\":$v}" '[M] proj'
+  done
+  for v in 'null' '"high"' '[]' '5' '{}' '{"level":"high","x":1}'; do
+    case $v in *level*) l1 "effort $v" ",\"effort\":$v" '[M · high] proj' ;; *) l1 "effort $v" ",\"effort\":$v" '[M] proj' ;; esac
+  done
+  runj '{"effort":{"level":"high"}}' NO_COLOR=1
+  eq "effort with model absent" "$(line 1)" '[? · high] ?'
+  runj '{"model":{"display_name":"Opus 5.5"},"effort":{"level":"high"},"workspace":{"current_dir":"/nonexistent-tl/x"}}' NO_COLOR=1
+  eq "effort sample" "$(line 1)" '[Opus 5.5 · high] x'
+  eff "spaces trimmed" '  high  ' '[M · high] proj'
+  eff "only spaces" '   ' '[M] proj'
+  eff "inner space kept" 'hi gh' '[M · hi gh] proj'
+  eff "tab removed" '\t high' '[M · high] proj'
+  eff "CSI" '\u001b[31mhigh\u001b[0m' '[M · [31mhigh[0m] proj'
+  eff "OSC 8" '\u001b]8;;http://x\u001b\\evil\u001b]8;;\u001b\\' '[M · ]8;;http://x\evil]8;;\] proj'
+  eff "BEL" 'hi\u0007gh' '[M · high] proj'
+  eff "U+009B" '\u009b31mhigh' '[M · 31mhigh] proj'
+  eff "U+202E" '\u202ehigh' '[M · high] proj'
+  eff "ZWSP" 'hi\u200bgh' '[M · high] proj'
+  eff "BOM" '\ufeffhigh' '[M · high] proj'
+  eff "ZWSP only" '\u200b' '[M] proj'
+  eff "U+2028" 'hi\u2028gh' '[M · high] proj'
+  eff "NUL" 'hi\u0000gh' '[M · high] proj'
+  eff "literal backslash-e" '\\e[31mhigh' '[M · \e[31mhigh] proj'
+  eff "literal backslash-033" '\\033]8;;x\\033\\\\' '[M · \033]8;;x\033\\] proj'
+  eff "literal backslash-x1b" '\\x1b[0m' '[M · \x1b[0m] proj'
+  jq -n '{model: {display_name: "M"}, workspace: {current_dir: "/nonexistent-tl/proj"}, effort: {level: ("e" * 5000)}}' > "$T/effl.json"
+  run "$T/effl.json" NO_COLOR=1
+  eq "effort 5000 chars cut to 40" "$(line 1)" "[M · $(jq -n -r '"e" * 40')] proj"
+  printf '{"model":{"display_name":"M"},"effort":{"level":"a\377b\200c"}}' > "$T/effraw.json"
+  run "$T/effraw.json" NO_COLOR=1
+  cp "$T/o" "$T/o.keep"
+  ok "effort raw invalid UTF-8 -> valid output" outclean "$T/o.keep"
+  eq "effort raw invalid UTF-8 rc" "$rc" 0
+  # a raw ESC byte or a lone surrogate makes the whole input invalid JSON: the existing [?] ? fallback
+  printf '{"model":{"display_name":"M"},"effort":{"level":"a\033[31mb"}}' > "$T/effesc.json"
+  run "$T/effesc.json" NO_COLOR=1
+  eq "effort raw ESC byte -> invalid JSON" "$(line 1)" '[?] ?'
+  eq "effort raw ESC byte rc" "$rc" 0
+  runj '{"model":{"display_name":"M"},"effort":{"level":"\ud800"}}' NO_COLOR=1
+  eq "effort lone surrogate -> invalid JSON" "$(line 1)" '[?] ?'
+  # every hostile effort again with colour on: line 1 stays free of ESC, output sane
+  for h in '\u001b[31mhigh\u001b[0m' '\u001b]8;;http://x\u0007evil\u001b]8;;\u0007' '\u009b31m' '\u202ehigh' '\\e[31m'; do
+    runj "$(win ",\"effort\":{\"level\":\"$h\"}")" NO_COLOR=
+    cp "$T/o" "$T/o.keep"
+    ok "effort $h coloured output sane" escsane "$T/o.keep"
+    ok "effort $h coloured: no ESC on line 1" noesc
+    runj "$(win ",\"effort\":{\"level\":\"$h\"}")" NO_COLOR=1
+    cp "$T/o" "$T/o.keep"
+    ok "effort $h output clean" outclean "$T/o.keep"
+  done
 
   # --- hostile strings [B1, B7]
   for f in hostile-model hostile-literal hostile-folder; do

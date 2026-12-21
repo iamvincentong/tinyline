@@ -3,15 +3,16 @@
 A minimal status line for [Claude Code](https://code.claude.com/docs/en/statusline): one POSIX `sh` script, `jq`, and optionally `git`. It writes nothing to disk and costs about 25 ms per redraw.
 
 ```
-[Opus 5.5] myproject git:(main)
+[Opus 5.5 · high] myproject git:(main)
 Context ████░░░░░░ 42% | Weekly ████░░░░░░ 42% (3d 11h / Weekly) | ⏱ 452h 22m
 ```
 
 ## What it shows
 
-Line 1: `[<model>] <folder>[ git:(<branch>)]`
+Line 1: `[<model>[ · <effort>]] <folder>[ git:(<branch>)]`
 
 - model: the model's display name (its id if the name is empty, `?` if neither is usable)
+- effort: the current effort level (`low`, `medium`, `high`, `xhigh`, `max`, or any other text Claude Code sends in `effort.level`), shown after the model as `[Opus 5.5 · high]`; left out when Claude Code sends none (models without effort levels)
 - folder: the last component of the session's working directory
 - branch: the current branch, or the short commit id on a detached HEAD; shown only inside a git repository
 
@@ -21,7 +22,7 @@ Line 2 (left out when it would be empty), joined by ` | `:
 - usage windows, chosen by the data Claude Code sends (see below): `<label> <bar> <n>% (<time left> / <label>)`
 - `⏱ <duration>`: how long the session has run (`Hh Mm`, or `Mm` under an hour; hours are not folded into days)
 
-Bars have 10 cells. Colour: green under 70%, yellow from 70%, red from 90%; labels are dim.
+Bars have 10 cells, drawn as one solid bar: the filled part in the usage colour, the rest in dark grey. The usage colour (also used for the percentage) is light blue under 70%, yellow from 70%, red from 90%. Labels, the `(<time left> / <label>)` text, the ` | ` separators and the session time are dim. The bar colours need a 256-colour terminal; `NO_COLOR=1` gives a plain bar (see below).
 
 ### Usage windows
 
@@ -65,7 +66,7 @@ Delete the `statusLine` block from `~/.claude/settings.json` and delete the copi
 
 ## NO_COLOR
 
-Set `NO_COLOR` to any non-empty value (for example `NO_COLOR=1`) to turn colour off, per [no-color.org](https://no-color.org). An empty `NO_COLOR` leaves colour on.
+Set `NO_COLOR` to any non-empty value (for example `NO_COLOR=1`) to turn colour off, per [no-color.org](https://no-color.org): the bar is then `█` for the filled part and `░` for the rest, and no escape code is printed at all. An empty `NO_COLOR` leaves colour on.
 
 ## What it runs
 
@@ -78,7 +79,7 @@ On a Mac without the Command Line Tools, `/usr/bin/git` is a stub that may promp
 
 ## Safety
 
-Everything that comes from Claude Code's JSON or from git (model, folder, branch) is cleaned inside `jq` before it is printed: control, format and line/paragraph-separator characters are removed (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`), and each string is cut to 40 characters. The shell never prints or evaluates input-derived text. Numbers must be finite and not negative or they are ignored. Bad input never makes it fail: you get `[?] ?`, and with no `jq` on PATH one line, `tinyline: jq not found`; the exit status is always 0.
+Everything that comes from Claude Code's JSON or from git (model, effort, folder, branch) is cleaned inside `jq` before it is printed: control, format and line/paragraph-separator characters are removed (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`), and each string is cut to 40 characters. The shell never prints or evaluates input-derived text. Numbers must be finite and not negative or they are ignored. Bad input never makes it fail: you get `[?] ?`, and with no `jq` on PATH one line, `tinyline: jq not found`; the exit status is always 0.
 
 ## Tests
 
