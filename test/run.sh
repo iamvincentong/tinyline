@@ -1,5 +1,5 @@
 #!/bin/sh
-# Test runner for tinyline: `sh test/run.sh` or `dash test/run.sh`; exit 0 only when every case passes.
+# Test runner for tinyline; run it with sh or dash from the repo root; exit 0 only when every case passes.
 # Every case runs under both /bin/sh and /bin/dash (when present). Needs jq, git, iconv, od, pgrep.
 # TINYLINE=<path> tests another copy of the script (used to run mutants).
 
