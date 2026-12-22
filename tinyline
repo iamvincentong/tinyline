@@ -84,7 +84,11 @@ prog2='(try fromjson catch null) as $d
   | ($branch | san) as $br
   | (ss($o | g("effort") | g("level")) | sub("^ +"; "") | sub(" +$"; "")) as $eff
   | ("[" + $model + (if $eff != "" then " · " + $eff else "" end) + "] " + $folder + (if $br != "" then " git:(" + $br + ")" else "" end)) as $line1
-  | ([ (n($o | g("context_window") | g("used_percentage")) | if . == null then empty else seg("Context"; .) end),
+  | (n($o | g("context_window") | g("total_input_tokens")) // 0) as $tok
+  | (n($o | g("context_window") | g("context_window_size")) // 0) as $size
+  | (n($o | g("context_window") | g("used_percentage"))) as $up
+  | (if $tok > 0 and $size > 0 then ([$tok * 100 / $size, 1e16] | min) else $up end) as $ctx
+  | ([ (if $ctx == null then empty else seg("Context"; $ctx) end),
        win("five_hour"; "5h"),
        win("seven_day"; "Weekly"),
        win("spend_limit"; "Spend"),

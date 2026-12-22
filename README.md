@@ -14,7 +14,7 @@ Line 1:
 
 Line 2, separated by `|`:
 
-- **Context**: how full the conversation is. When it fills up, Claude forgets older parts.
+- **Context**: how much of the model's full context window is used. Claude Code may compact (summarise older parts) before it reaches 100%, depending on its auto-compact window.
 - **Plan usage and when it resets**, like `Weekly ████░░░░░░ 44% (2d 18h / Weekly)`. This means 44% used, and the limit resets in 2 days 18 hours.
   - `5h` (5-hour limit) usually shows on Pro and Max plans.
   - `Weekly` usually shows on Pro, Max and Ultra plans. Ultra usually shows only `Weekly`.

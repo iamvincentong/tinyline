@@ -203,6 +203,35 @@ run_all() {
     l2 "duration $v" ",\"cost\":{\"total_duration_ms\":$v}" ''
   done
 
+  # --- Context follows the model's full window: total_input_tokens * 100 / context_window_size
+  cw() { printf ',"context_window":{%s}' "$1"; }
+  l2 "model window real case" "$(cw '"total_input_tokens":229277,"context_window_size":1000000,"used_percentage":57')" 'Context ██░░░░░░░░ 22%'
+  l2 "model window tokens only, no percentage" "$(cw '"total_input_tokens":500000,"context_window_size":1000000')" 'Context █████░░░░░ 50%'
+  l2 "model window over 100" "$(cw '"total_input_tokens":2500000,"context_window_size":1000000,"used_percentage":10')" 'Context ██████████ 250%'
+  l2 "model window overflow" "$(cw '"total_input_tokens":1e300,"context_window_size":1e-300,"used_percentage":10')" 'Context ██████████ 999%'
+  l2 "model window overflow 1.7e308" "$(cw '"total_input_tokens":1.7e308,"context_window_size":1e-300')" 'Context ██████████ 999%'
+  l2 "model window zero tokens, null percentage" "$(cw '"total_input_tokens":0,"context_window_size":1000000,"used_percentage":null')" ''
+  l2 "model window zero tokens, percentage 42" "$(cw '"total_input_tokens":0,"context_window_size":1000000,"used_percentage":42')" 'Context ████░░░░░░ 42%'
+  for v in '0' 'null' '-1' '"1000000"' 'NaN' '1e1000' '-1e1000' '{}' 'true'; do
+    l2 "model window size $v falls back" "$(cw "\"total_input_tokens\":500000,\"context_window_size\":$v,\"used_percentage\":42")" 'Context ████░░░░░░ 42%'
+    l2 "model window tokens $v falls back" "$(cw "\"total_input_tokens\":$v,\"context_window_size\":1000000,\"used_percentage\":42")" 'Context ████░░░░░░ 42%'
+  done
+  l2 "model window size absent falls back" "$(cw '"total_input_tokens":500000,"used_percentage":42')" 'Context ████░░░░░░ 42%'
+  l2 "model window tokens absent falls back" "$(cw '"context_window_size":1000000,"used_percentage":42')" 'Context ████░░░░░░ 42%'
+  l2 "model window size absent, no percentage" "$(cw '"total_input_tokens":500000')" ''
+  # colour follows the model number: 95 reported, 22% of the model -> blue; yellow and red by tokens
+  for p in '229277:95:38;5;117:2:22' '700000:10:33:7:70' '950000:10:31:10:95'; do
+    tk=${p%%:*}; rest=${p#*:}; up=${rest%%:*}; rest=${rest#*:}; fc=${rest%%:*}; rest=${rest#*:}; kk=${rest%%:*}; nn=${rest#*:}
+    F="$(printf '\033')[${fc}m"; Eo=$(printf '\033'); Do="${Eo}[2m"; Ro="${Eo}[0m"; Go="${Eo}[38;5;238m"
+    runj "$(win "$(cw "\"total_input_tokens\":$tk,\"context_window_size\":1000000,\"used_percentage\":$up")")" NO_COLOR=
+    bo=
+    [ "$kk" -gt 0 ] && bo="$F$(printf '█%.0s' $(seq 1 "$kk"))"
+    [ "$kk" -lt 10 ] && bo="$bo$Go$(printf '█%.0s' $(seq 1 $((10 - kk))))"
+    eq "model window colour $tk/$up" "$(line 2)" "${Do}Context${Ro} ${bo}${Ro} ${F}${nn}%${Ro}"
+    cp "$T/o" "$T/o.col"
+    ok "model window colour $tk/$up escsane" escsane "$T/o.col"
+  done
+
   # --- colour on (NO_COLOR empty): the expected bytes follow the spec text (X1-X3), built from its notation:
   # E = ESC, F = fill code, G = dark grey, D = dim, R = reset
   E=$(printf '\033'); G="${E}[38;5;238m"; D="${E}[2m"; R="${E}[0m"
